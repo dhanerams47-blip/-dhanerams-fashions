@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(const DhaneramsDemoApp());
 
@@ -16,6 +19,21 @@ class _DhaneramsDemoAppState extends State<DhaneramsDemoApp> {
   bool telugu = false;
 
   @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() => telugu = prefs.getBool('telugu') ?? false);
+    });
+  }
+
+  Future<void> _setLanguage(bool value) async {
+    setState(() => telugu = value);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('telugu', value);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Dhanerams Fashions Demo',
@@ -25,15 +43,14 @@ class _DhaneramsDemoAppState extends State<DhaneramsDemoApp> {
         scaffoldBackgroundColor: ivory,
         colorScheme: ColorScheme.fromSeed(seedColor: maroon, primary: maroon, secondary: gold),
         appBarTheme: const AppBarTheme(backgroundColor: maroon, foregroundColor: Colors.white),
-        cardTheme: CardTheme(
+        cardTheme: const CardThemeData(
           color: Colors.white,
           elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         ),
       ),
       home: StoreShell(
         telugu: telugu,
-        onLanguageChanged: (v) => setState(() => telugu = v),
+        onLanguageChanged: _setLanguage,
       ),
     );
   }
@@ -71,6 +88,46 @@ class _StoreShellState extends State<StoreShell> {
   String query = '';
   final Map<String, int> cart = {};
   final Set<String> wishlist = {};
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadState();
+  }
+
+  Future<void> _loadState() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final cartData = prefs.getString('cart');
+    final wishlistData = prefs.getString('wishlist');
+    setState(() {
+      if (cartData != null) {
+        final decoded = jsonDecode(cartData) as Map<String, dynamic>;
+        cart
+          ..clear()
+          ..addEntries(decoded.entries
+              .where((entry) => catalog.any((p) => p.id == entry.key))
+              .map((entry) => MapEntry(entry.key, entry.value as int)));
+      }
+      if (wishlistData != null) {
+        wishlist
+          ..clear()
+          ..addAll((jsonDecode(wishlistData) as List<dynamic>).cast<String>());
+      }
+      _loaded = true;
+    });
+  }
+
+  Future<void> _saveCart() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('cart', jsonEncode(cart));
+  }
+
+  Future<void> _saveWishlist() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('wishlist', jsonEncode(wishlist.toList()));
+  }
 
   String t(String en, String te) => widget.telugu ? te : en;
   int get cartCount => cart.values.fold(0, (a, b) => a + b);
@@ -84,7 +141,28 @@ class _StoreShellState extends State<StoreShell> {
     final pages = [_home(), _shop(), _wishlistPage(), _cartPage(), _profilePage()];
     return Scaffold(
       appBar: AppBar(
-        title: const Text('DHANERAMS FASHIONS', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: .8)),
+        title: Row(
+          children: [
+            Image.asset(
+              'assets/dhanerams_logo.png',
+              height: 38,
+              fit: BoxFit.contain,
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'DHANERAMS FASHIONS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: .6,
+                ),
+              ),
+            ),
+          ],
+        ),
         actions: [
           TextButton(
             onPressed: () => widget.onLanguageChanged(!widget.telugu),
@@ -104,7 +182,29 @@ class _StoreShellState extends State<StoreShell> {
             style: const TextStyle(color: maroon, fontSize: 10, fontWeight: FontWeight.w700),
           ),
         ),
-        Expanded(child: pages[tab]),
+        Expanded(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 360),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(.018, 0),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            child: KeyedSubtree(
+              key: ValueKey(tab),
+              child: _loaded
+                  ? pages[tab]
+                  : const Center(child: CircularProgressIndicator()),
+            ),
+          ),
+        ),
       ]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
@@ -193,26 +293,44 @@ class _StoreShellState extends State<StoreShell> {
     ]);
   }
 
-  Widget _productCard(Product p) => Card(
-    clipBehavior: Clip.antiAlias,
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Expanded(child: InkWell(
-        onTap: () => _showProduct(p),
-        child: Container(width: double.infinity, color: const Color(0xFFF0E5D7), child: Stack(children: [
-          Center(child: Icon(p.icon, size: 58, color: maroon)),
-          Positioned(right: 4, top: 4, child: IconButton(
-            onPressed: () => _toggleWish(p),
-            icon: Icon(wishlist.contains(p.id) ? Icons.favorite : Icons.favorite_border, color: maroon),
-          )),
+  Widget _productCard(Product p) => TweenAnimationBuilder<double>(
+    duration: const Duration(milliseconds: 520),
+    curve: Curves.easeOutBack,
+    tween: Tween(begin: .94, end: 1),
+    builder: (_, scale, child) => Transform.scale(scale: scale, child: child),
+    child: Card(
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: InkWell(
+          onTap: () => _showProduct(p),
+          child: Container(width: double.infinity, color: const Color(0xFFF0E5D7), child: Stack(children: [
+            Center(child: Hero(
+              tag: 'product-${p.id}',
+              child: Icon(p.icon, size: 58, color: maroon),
+            )),
+            Positioned(right: 4, top: 4, child: IconButton(
+              onPressed: () => _toggleWish(p),
+              icon: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+                child: Icon(
+                  wishlist.contains(p.id) ? Icons.favorite : Icons.favorite_border,
+                  key: ValueKey(wishlist.contains(p.id)),
+                  color: maroon,
+                ),
+              ),
+            )),
+          ])),
+        )),
+        Padding(padding: const EdgeInsets.fromLTRB(9, 8, 9, 0), child: Text(widget.telugu ? p.teName : p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+        Padding(padding: const EdgeInsets.fromLTRB(9, 2, 9, 6), child: Row(children: [
+          Text('₹${p.price}', style: const TextStyle(color: maroon, fontWeight: FontWeight.bold)),
+          const Spacer(),
+          IconButton(visualDensity: VisualDensity.compact, onPressed: () => _addCart(p), icon: const Icon(Icons.add_shopping_cart, color: maroon)),
         ])),
-      )),
-      Padding(padding: const EdgeInsets.fromLTRB(9, 8, 9, 0), child: Text(widget.telugu ? p.teName : p.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-      Padding(padding: const EdgeInsets.fromLTRB(9, 2, 9, 6), child: Row(children: [
-        Text('₹${p.price}', style: const TextStyle(color: maroon, fontWeight: FontWeight.bold)),
-        const Spacer(),
-        IconButton(visualDensity: VisualDensity.compact, onPressed: () => _addCart(p), icon: const Icon(Icons.add_shopping_cart, color: maroon)),
-      ])),
-    ]),
+      ]),
+    ),
   );
 
   Widget _productRow(Product p) => Card(child: ListTile(
@@ -231,7 +349,10 @@ class _StoreShellState extends State<StoreShell> {
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           Center(child: Container(width: 45, height: 5, decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(5)))),
           const SizedBox(height: 16),
-          Container(height: 145, width: double.infinity, decoration: BoxDecoration(color: const Color(0xFFF0E5D7), borderRadius: BorderRadius.circular(18)), child: Icon(p.icon, size: 68, color: maroon)),
+          Hero(
+            tag: 'product-${p.id}',
+            child: Container(height: 145, width: double.infinity, decoration: BoxDecoration(color: const Color(0xFFF0E5D7), borderRadius: BorderRadius.circular(18)), child: Icon(p.icon, size: 68, color: maroon)),
+          ),
           const SizedBox(height: 12),
           Text(widget.telugu ? p.teName : p.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           Text('₹${p.price}', style: const TextStyle(fontSize: 20, color: maroon, fontWeight: FontWeight.bold)),
@@ -256,10 +377,12 @@ class _StoreShellState extends State<StoreShell> {
     setState(() {
       if (!wishlist.add(p.id)) wishlist.remove(p.id);
     });
+    _saveWishlist();
   }
 
   void _addCart(Product p) {
     setState(() => cart[p.id] = (cart[p.id] ?? 0) + 1);
+    _saveCart();
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${widget.telugu ? p.teName : p.name} ${t("added to demo cart", "డెమో కార్ట్‌లో చేర్చబడింది")}')));
   }
 
@@ -279,8 +402,14 @@ class _StoreShellState extends State<StoreShell> {
           title: Text(widget.telugu ? p.teName : p.name),
           subtitle: Text('₹${p.price} × ${e.value}'),
           trailing: Wrap(spacing: 0, children: [
-            IconButton(onPressed: () => setState(() { if (e.value <= 1) { cart.remove(e.key); } else { cart[e.key] = e.value - 1; } }), icon: const Icon(Icons.remove_circle_outline)),
-            IconButton(onPressed: () => setState(() => cart.remove(e.key)), icon: const Icon(Icons.delete_outline)),
+            IconButton(onPressed: () {
+              setState(() { if (e.value <= 1) { cart.remove(e.key); } else { cart[e.key] = e.value - 1; } });
+              _saveCart();
+            }, icon: const Icon(Icons.remove_circle_outline)),
+            IconButton(onPressed: () {
+              setState(() => cart.remove(e.key));
+              _saveCart();
+            }, icon: const Icon(Icons.delete_outline)),
           ]),
         ));
       }).toList())),

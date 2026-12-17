@@ -8,7 +8,9 @@ This is a non-commercial Flutter demo prototype. It does not create accounts, tr
 - Home and category navigation
 - Sample clothing catalogue and search
 - Product detail preview and size chips
-- Local wishlist
+- Animated product cards and page transitions
+- Persistent local wishlist and demo cart
+- Hero-style product detail previews
 - Local demo cart (checkout disabled)
 - Seller portal information preview
 - Admin dashboard with illustrative sample figures
